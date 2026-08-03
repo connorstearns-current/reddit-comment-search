@@ -1,0 +1,273 @@
+===== src\server\index.ts =====
+import { Hono } from 'hono';
+import { serve } from '@hono/node-server';
+import { createServer, getServerPort } from '@devvit/web/server';
+import { api } from './routes/api';
+import { forms } from './routes/forms';
+import { menu } from './routes/menu';
+import { triggers } from './routes/triggers';
+
+const app = new Hono();
+const internal = new Hono();
+
+internal.route('/menu', menu);
+internal.route('/form', forms);
+internal.route('/triggers', triggers);
+
+app.route('/api', api);
+app.route('/internal', internal);
+
+serve({
+  fetch: app.fetch,
+  createServer,
+  port: getServerPort(),
+});
+
+===== src\server\routes\api.ts =====
+import { Hono } from 'hono';
+import { context, redis, reddit } from '@devvit/web/server';
+import type {
+  DecrementResponse,
+  IncrementResponse,
+  InitResponse,
+} from '../../shared/api';
+
+type ErrorResponse = {
+  status: 'error';
+  message: string;
+};
+
+export const api = new Hono();
+
+api.get('/init', async (c) => {
+  const { postId } = context;
+
+  if (!postId) {
+    console.error('API Init Error: postId not found in devvit context');
+    return c.json<ErrorResponse>(
+      {
+        status: 'error',
+        message: 'postId is required but missing from context',
+      },
+      400
+    );
+  }
+
+  try {
+    const [count, username] = await Promise.all([
+      redis.get('count'),
+      reddit.getCurrentUsername(),
+    ]);
+
+    return c.json<InitResponse>({
+      type: 'init',
+      postId: postId,
+      count: count ? parseInt(count) : 0,
+      username: username ?? 'anonymous',
+    });
+  } catch (error) {
+    console.error(`API Init Error for post ${postId}:`, error);
+    let errorMessage = 'Unknown error during initialization';
+    if (error instanceof Error) {
+      errorMessage = `Initialization failed: ${error.message}`;
+    }
+    return c.json<ErrorResponse>(
+      { status: 'error', message: errorMessage },
+      400
+    );
+  }
+});
+
+api.post('/increment', async (c) => {
+  const { postId } = context;
+  if (!postId) {
+    return c.json<ErrorResponse>(
+      {
+        status: 'error',
+        message: 'postId is required',
+      },
+      400
+    );
+  }
+
+  const count = await redis.incrBy('count', 1);
+  return c.json<IncrementResponse>({
+    count,
+    postId,
+    type: 'increment',
+  });
+});
+
+api.post('/decrement', async (c) => {
+  const { postId } = context;
+  if (!postId) {
+    return c.json<ErrorResponse>(
+      {
+        status: 'error',
+        message: 'postId is required',
+      },
+      400
+    );
+  }
+
+  const count = await redis.incrBy('count', -1);
+  return c.json<DecrementResponse>({
+    count,
+    postId,
+    type: 'decrement',
+  });
+});
+
+===== src\server\routes\menu.ts =====
+import { Hono } from 'hono';
+import type { UiResponse } from '@devvit/web/shared';
+import { context } from '@devvit/web/server';
+import { createPost } from '../core/post';
+
+export const menu = new Hono();
+
+menu.post('/post-create', async (c) => {
+  try {
+    const post = await createPost();
+
+    return c.json<UiResponse>(
+      {
+        navigateTo: `https://reddit.com/r/${context.subredditName}/comments/${post.id}`,
+      },
+      200
+    );
+  } catch (error) {
+    console.error(`Error creating post: ${error}`);
+    return c.json<UiResponse>(
+      {
+        showToast: 'Failed to create post',
+      },
+      400
+    );
+  }
+});
+
+===== src\server\core\post.ts =====
+import { reddit } from '@devvit/web/server';
+
+export const createPost = async () => {
+  return await reddit.submitCustomPost({
+    title: 'current-comment-scra',
+  });
+};
+
+===== src\shared\api.ts =====
+export type InitResponse = {
+  type: 'init';
+  postId: string;
+  count: number;
+  username: string;
+};
+
+export type IncrementResponse = {
+  type: 'increment';
+  postId: string;
+  count: number;
+};
+
+export type DecrementResponse = {
+  type: 'decrement';
+  postId: string;
+  count: number;
+};
+
+===== src\client\game.tsx =====
+import './index.css';
+
+import { StrictMode } from 'react';
+import { createRoot } from 'react-dom/client';
+import { navigateTo } from '@devvit/web/client';
+import { useCounter } from './hooks/useCounter';
+
+export const App = () => {
+  const { count, username, loading, increment, decrement } = useCounter();
+  return (
+    <div className="flex relative flex-col justify-center items-center min-h-screen gap-4 bg-white dark:bg-gray-900">
+      <img
+        className="object-contain w-1/2 max-w-[250px] mx-auto"
+        src="/snoo.png"
+        alt="Snoo"
+      />
+      <div className="flex flex-col items-center gap-2">
+        <h1 className="text-2xl font-bold text-center text-gray-900 dark:text-gray-100">
+          {username ? `Hey ${username} 👋` : ''}
+        </h1>
+        <p className="text-base text-center text-gray-600 dark:text-gray-300">
+          Edit{' '}
+          <span className="bg-[#e5ebee] dark:bg-gray-700 px-1 py-0.5 rounded">
+            src/client/game.tsx
+          </span>{' '}
+          to get started.
+        </p>
+      </div>
+      <div className="flex items-center justify-center mt-5">
+        <button
+          className="flex items-center justify-center bg-[#d93900] dark:bg-orange-600 text-white w-14 h-14 text-[2.5em] rounded-full cursor-pointer font-mono leading-none transition-colors hover:bg-[#c23300] dark:hover:bg-orange-700"
+          onClick={decrement}
+          disabled={loading}
+        >
+          -
+        </button>
+        <span className="text-[1.8em] font-medium mx-5 min-w-[50px] text-center leading-none text-gray-900 dark:text-white">
+          {loading ? '...' : count}
+        </span>
+        <button
+          className="flex items-center justify-center bg-[#d93900] dark:bg-orange-600 text-white w-14 h-14 text-[2.5em] rounded-full cursor-pointer font-mono leading-none transition-colors hover:bg-[#c23300] dark:hover:bg-orange-700"
+          onClick={increment}
+          disabled={loading}
+        >
+          +
+        </button>
+      </div>
+      <footer className="absolute bottom-4 left-1/2 -translate-x-1/2 flex gap-3 text-[0.8em] text-gray-600 dark:text-gray-400">
+        <button
+          className="cursor-pointer hover:text-gray-900 dark:hover:text-white transition-colors"
+          onClick={() => navigateTo('https://developers.reddit.com/docs')}
+        >
+          Docs
+        </button>
+        <span className="text-gray-300 dark:text-gray-600">|</span>
+        <button
+          className="cursor-pointer hover:text-gray-900 dark:hover:text-white transition-colors"
+          onClick={() => navigateTo('https://www.reddit.com/r/Devvit')}
+        >
+          r/Devvit
+        </button>
+        <span className="text-gray-300 dark:text-gray-600">|</span>
+        <button
+          className="cursor-pointer hover:text-gray-900 dark:hover:text-white transition-colors"
+          onClick={() => navigateTo('https://discord.com/invite/R7yu2wh9Qz')}
+        >
+          Discord
+        </button>
+      </footer>
+    </div>
+  );
+};
+
+createRoot(document.getElementById('root')!).render(
+  <StrictMode>
+    <App />
+  </StrictMode>
+);
+
+===== src\client\global.ts =====
+declare module '*.css';
+
+===== src\client\index.css =====
+@import 'tailwindcss';
+
+===== vite.config.ts =====
+import { defineConfig } from 'vite';
+import react from '@vitejs/plugin-react';
+import tailwind from '@tailwindcss/vite';
+import { devvit } from '@devvit/start/vite';
+
+export default defineConfig({
+  plugins: [react(), tailwind(), devvit()],
+});
