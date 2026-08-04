@@ -23,23 +23,13 @@
   "menu": {
     "items": [
       {
-        "label": "Create a new post",
-        "description": "current-comment-scra",
+        "label": "Create comment research dashboard",
+        "description": "Create a community comment research post",
         "location": "subreddit",
         "forUserType": "moderator",
         "endpoint": "/internal/menu/post-create"
-      },
-      {
-        "label": "Example form",
-        "description": "Show a simple form",
-        "location": "subreddit",
-        "forUserType": "moderator",
-        "endpoint": "/internal/menu/example-form"
       }
     ]
-  },
-  "forms": {
-    "exampleForm": "/internal/form/example-submit"
   },
   "triggers": {
     "onAppInstall": "/internal/triggers/on-app-install"
